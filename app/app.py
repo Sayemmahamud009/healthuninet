@@ -1,4 +1,4 @@
-"""HealthUniNet app v5 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v7 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -31,8 +31,8 @@ from train_transfer import TransferModel
 
 ORGANS = ["breast", "thyroid", "liver", "kidney"]
 DISEASES = {
-    "breast": (["benign", "malignant", "normal"], "models/busi_mobilenet.pt", 3),
-    "thyroid": (["benign", "malignant"], "models/thyroid_mobilenet.pt", 2),
+    "breast": (["benign", "malignant", "normal"], "models/busi_raw.pt", 3),
+    "thyroid": (["benign", "malignant"], "models/thyroid_raw.pt", 2),
     "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
     "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
 }
@@ -161,7 +161,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v5"
+        "research prototype, not a diagnostic device. Version: app v7"
     )
 
     uploaded = st.file_uploader(
@@ -191,7 +191,7 @@ def main():
 
     classes = DISEASES[organ][0]
     model = disease_models[organ]
-    if organ == "liver":
+    if organ in ("liver", "breast", "thyroid"):
         raw = cv2.imread(tmp_path, cv2.IMREAD_GRAYSCALE)
         processed = cv2.resize(raw, (256, 256))
     x = to_tensor(processed)
