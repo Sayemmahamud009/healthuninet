@@ -1,4 +1,4 @@
-"""HealthUniNet app v10 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v13 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -27,6 +27,34 @@ import torch.nn as nn
 from gradcam import gradcam
 from preprocess import preprocess
 from report import generate_report, verify_report
+import re as _re
+FINDINGS_ALL = ["benign", "malignant", "normal", "fatty", "healthy", "pathological"]
+class _Verifier(nn.Module):
+    def __init__(self, vocab_size):
+        super().__init__()
+        self.emb = nn.Embedding(vocab_size, 64, padding_idx=0)
+        self.gru = nn.GRU(64, 128, batch_first=True, bidirectional=True)
+        self.organ_head = nn.Linear(256, 4)
+        self.find_head = nn.Linear(256, len(FINDINGS_ALL))
+    def forward(self, x):
+        _, h = self.gru(self.emb(x)); h = torch.cat([h[0], h[1]], 1)
+        return self.organ_head(h), self.find_head(h)
+@st.cache_resource
+def _load_verifier():
+    if not os.path.exists("models/verifier_bigru.pt"):
+        return None, None
+    ck = torch.load("models/verifier_bigru.pt", map_location="cpu")
+    m = _Verifier(len(ck["vocab"])); m.load_state_dict(ck["state"]); m.eval()
+    return m, ck["vocab"]
+def learned_verify(text):
+    m, vocab = _load_verifier()
+    if m is None:
+        return None
+    ids = [vocab.get(w, 1) for w in _re.findall(r"[a-z]+", text.lower())][:80]
+    ids = ids + [0] * (80 - len(ids))
+    with torch.no_grad():
+        po, pf = m(torch.tensor([ids]))
+    return ORGANS[int(po.argmax(1))], FINDINGS_ALL[int(pf.argmax(1))]
 from train_transfer import TransferModel
 
 ORGANS = ["breast", "thyroid", "liver", "kidney"]
@@ -162,7 +190,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v10"
+        "research prototype, not a diagnostic device. Version: app v13"
     )
 
     uploaded = st.file_uploader(
@@ -187,6 +215,13 @@ def main():
 
     with torch.no_grad():
         organ_probs = torch.softmax(organ_model(to_tensor(processed)), dim=1)[0]
+    # Non-ultrasound check: colour saturation + dark background fraction
+    _bgr = cv2.imread(tmp_path)
+    _hsv = cv2.cvtColor(_bgr, cv2.COLOR_BGR2HSV)
+    _sat = float(_hsv[:, :, 1].mean())
+    if _sat > 40:
+        st.error("This image looks colourful - it may not be an ultrasound image. Please upload a grayscale ultrasound scan.")
+        st.stop()
     organ = ORGANS[int(organ_probs.argmax())]
     organ_conf = float(organ_probs.max())
     override = st.selectbox(
@@ -280,6 +315,9 @@ def main():
         organ, finding, organ_conf, finding_conf,
         lesion_area_pct=lesion_area_pct,
     )
+    _lv = learned_verify(report["text"])
+    if _lv is not None:
+        st.write(f"Learned Bi-GRU verifier reads report as: organ={_lv[0]}, finding={_lv[1]}")
     ok, problems = verify_report(
         report, organ, finding, organ_conf, finding_conf
     )

@@ -96,7 +96,15 @@ class OrganDataset(Dataset):
                 x = torch.flip(x, dims=[2])
             if torch.rand(()) < 0.5:
                 x = torch.flip(x, dims=[1])
-            x = torch.clamp(x * (0.9 + 0.2 * torch.rand(())) + 0.05 * torch.randn(()), 0, 1)
+            x = torch.clamp(x * (0.8 + 0.4 * torch.rand(())) + 0.05 * torch.randn(()), 0, 1)
+            if torch.rand(()) < 0.5:  # gaussian noise (mobile photo)
+                x = torch.clamp(x + 0.03 * torch.randn_like(x), 0, 1)
+            if torch.rand(()) < 0.5:  # small rotation
+                ang = float((torch.rand(()) - 0.5) * 0.35)
+                th = torch.tensor([[float(torch.cos(torch.tensor(ang))), -float(torch.sin(torch.tensor(ang))), 0.0],
+                                   [float(torch.sin(torch.tensor(ang))), float(torch.cos(torch.tensor(ang))), 0.0]])
+                grid = torch.nn.functional.affine_grid(th.unsqueeze(0), [1, 1, 256, 256], align_corners=False)
+                x = torch.nn.functional.grid_sample(x.unsqueeze(0), grid, align_corners=False)[0]
         return x, int(self.labels[idx])
 
 
@@ -140,7 +148,7 @@ def train_epochs(model, train_dl, val_dl, criterion, optimizer, epochs, phase, b
 
 
 def main():
-    print(f"train_organ v4 (4 organs + BUS-BRA) | device: {DEVICE}")
+    print(f"train_organ v5 (augmentation: rotate/noise/contrast) | device: {DEVICE}")
     torch.manual_seed(42)
 
     train_imgs, train_labels = organ_split("train")
