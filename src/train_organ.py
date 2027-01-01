@@ -52,17 +52,30 @@ def organ_split(split):
     kidney_df, kidney_imgs = load_cached(
         f"data/kidney_{split}.csv", f"data/cache_kidney_{split}.npy"
     )
+    # BUS-BRA breast images (same split proportions, preprocessed, cached)
+    from sklearn.model_selection import train_test_split
+    bdf = pd.read_csv("data/busbra/BUSBRA/bus_data.csv")
+    btr, bte = train_test_split(bdf, test_size=0.15, random_state=42, stratify=bdf["Pathology"])
+    btr, bva = train_test_split(btr, test_size=0.176, random_state=42, stratify=btr["Pathology"])
+    bpart = {"train": btr, "val": bva, "test": bte}[split]
+    bcache = f"data/cache_busbra_{split}.npy"
+    if os.path.exists(bcache) and len(np.load(bcache)) == len(bpart):
+        busbra_imgs = np.load(bcache)
+    else:
+        busbra_imgs = np.stack([preprocess(f"data/busbra/BUSBRA/Images/{i}.png") for i in bpart["ID"]])
+        np.save(bcache, busbra_imgs)
+    breast_imgs = np.concatenate([breast_imgs, busbra_imgs])
     images = np.concatenate([breast_imgs, thyroid_imgs, liver_imgs, kidney_imgs])
     labels = np.concatenate(
         [
-            np.zeros(len(breast_df), dtype=int),
+            np.zeros(len(breast_imgs), dtype=int),
             np.ones(len(thyroid_df), dtype=int),
             np.full(len(liver_df), 2, dtype=int),
             np.full(len(kidney_df), 3, dtype=int),
         ]
     )
     print(
-        f"{split}: breast {len(breast_df)} + thyroid {len(thyroid_df)} "
+        f"{split}: breast {len(breast_imgs)} + thyroid {len(thyroid_df)} "
         f"+ liver {len(liver_df)} + kidney {len(kidney_df)} = {len(labels)}"
     )
     return images, labels
@@ -127,7 +140,7 @@ def train_epochs(model, train_dl, val_dl, criterion, optimizer, epochs, phase, b
 
 
 def main():
-    print(f"train_organ v3 (4 organs) | device: {DEVICE}")
+    print(f"train_organ v4 (4 organs + BUS-BRA) | device: {DEVICE}")
     torch.manual_seed(42)
 
     train_imgs, train_labels = organ_split("train")

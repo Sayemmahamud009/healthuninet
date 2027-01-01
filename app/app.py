@@ -1,4 +1,4 @@
-"""HealthUniNet app v7 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v10 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -31,14 +31,14 @@ from train_transfer import TransferModel
 
 ORGANS = ["breast", "thyroid", "liver", "kidney"]
 DISEASES = {
-    "breast": (["benign", "malignant", "normal"], "models/busi_raw.pt", 3),
+    "breast": (["benign", "malignant", "normal"], "models/busi_combined.pt", 3),
     "thyroid": (["benign", "malignant"], "models/thyroid_raw.pt", 2),
     "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
     "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
 }
 # The segmentation model was trained on breast (BUSI) + thyroid (TN3K)
 # masks only, so it is not applied to liver images.
-SEG_ORGANS = ("breast", "thyroid")
+SEG_ORGANS = ("breast", "thyroid", "kidney")
 SEG_MODEL_PATH = "models/seg_unet.pt"
 CONFIDENCE_THRESHOLD = 0.65
 
@@ -97,14 +97,15 @@ def load_models():
         m.load_state_dict(torch.load(path, map_location="cpu"))
         m.eval()
         disease_models[organ] = m
-    seg_model = None
-    if os.path.exists(SEG_MODEL_PATH):
-        seg_model = SmallUNet(base=32)
-        seg_model.load_state_dict(
-            torch.load(SEG_MODEL_PATH, map_location="cpu")
-        )
-        seg_model.eval()
-    return organ_model, disease_models, seg_model
+    seg_models = {}
+    for key, path in (("breast", SEG_MODEL_PATH), ("thyroid", SEG_MODEL_PATH),
+                      ("kidney", "models/seg_kidney.pt")):
+        if os.path.exists(path):
+            m = SmallUNet(base=32)
+            m.load_state_dict(torch.load(path, map_location="cpu"))
+            m.eval()
+            seg_models[key] = m
+    return organ_model, disease_models, seg_models
 
 
 def segment(seg_model, processed):
@@ -161,7 +162,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v7"
+        "research prototype, not a diagnostic device. Version: app v10"
     )
 
     uploaded = st.file_uploader(
@@ -176,7 +177,7 @@ def main():
         tmp.write(uploaded.getbuffer())
         tmp_path = tmp.name
 
-    organ_model, disease_models, seg_model = load_models()
+    organ_model, disease_models, seg_models = load_models()
     processed = preprocess(tmp_path)
     processed_std = processed.copy()  # segmentation was trained on this
 
@@ -188,6 +189,13 @@ def main():
         organ_probs = torch.softmax(organ_model(to_tensor(processed)), dim=1)[0]
     organ = ORGANS[int(organ_probs.argmax())]
     organ_conf = float(organ_probs.max())
+    override = st.selectbox(
+        "Organ (auto-detected - doctor can change)",
+        ["Auto: " + organ] + [o for o in ORGANS if o != organ],
+    )
+    if not override.startswith("Auto"):
+        organ = override
+        organ_conf = float(organ_probs[ORGANS.index(organ)])
 
     classes = DISEASES[organ][0]
     model = disease_models[organ]
@@ -213,8 +221,10 @@ def main():
     mask_overlay = None
     bbox = None
     if organ in SEG_ORGANS:
+        seg_model = seg_models.get(organ)
         if seg_model is not None:
-            mask, lesion_area_pct, bbox = segment(seg_model, processed_std)
+            seg_input = cv2.resize(cv2.imread(tmp_path, cv2.IMREAD_GRAYSCALE), (256, 256)) if organ == "kidney" else processed_std
+            mask, lesion_area_pct, bbox = segment(seg_model, seg_input)
             mask_overlay = cv2.cvtColor(processed_std, cv2.COLOR_GRAY2RGB)
             mask_overlay[mask > 0] = (
                 0.5 * mask_overlay[mask > 0] + np.array([127, 0, 0])
