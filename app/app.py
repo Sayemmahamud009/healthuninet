@@ -1,4 +1,4 @@
-"""HealthUniNet app v18 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v19 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -57,7 +57,7 @@ def learned_verify(text):
     return ORGANS[int(po.argmax(1))], FINDINGS_ALL[int(pf.argmax(1))]
 from train_transfer import TransferModel
 
-ORGANS = ["breast", "thyroid", "liver", "kidney"]
+ORGANS = ["breast", "thyroid", "liver", "kidney", "gallbladder", "spleen", "pancreas", "ovary"]
 DISEASES = {
     "breast": (["benign", "malignant", "normal"], "models/busi_combined.pt", 3),
     "thyroid": (["benign", "malignant"], "models/thyroid_combined.pt", 2),
@@ -114,9 +114,9 @@ class SmallUNet(nn.Module):
 
 @st.cache_resource
 def load_models():
-    organ_model = TransferModel(num_classes=4)
+    organ_model = TransferModel(num_classes=8)
     organ_model.load_state_dict(
-        torch.load("models/organ_mobilenet.pt", map_location="cpu")
+        torch.load("models/organ8_mobilenet.pt", map_location="cpu")
     )
     organ_model.eval()
     disease_models = {}
@@ -198,7 +198,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v18"
+        "research prototype, not a diagnostic device. Version: app v19"
     )
 
     uploaded = st.file_uploader(
@@ -266,6 +266,12 @@ def main():
         organ = override
         organ_conf = float(organ_probs[ORGANS.index(organ)])
 
+    if organ not in DISEASES:
+        st.info(f"Organ detected: {organ} (confidence {organ_conf:.2f}). Disease assessment for {organ} is not available yet - this organ is recognised but not yet assessed. Please consult a specialist.")
+        for name, p in zip(ORGANS, organ_probs.tolist()):
+            st.write(f"{name}: {p:.3f}")
+            st.progress(float(p))
+        st.stop()
     classes = DISEASES[organ][0]
     model = disease_models[organ]
     if organ in ("liver", "breast", "thyroid"):
