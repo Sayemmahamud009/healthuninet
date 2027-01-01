@@ -1,4 +1,4 @@
-"""Learned Bi-GRU report verifier. Version: train_verifier v1
+"""Learned Bi-GRU report verifier. Version: train_verifier v2 (5 organs + abnormal)
 Generates report texts from report.py templates with wording variations,
 trains a Bi-GRU to predict (organ, finding) from report text alone.
 At inference, verifier prediction must match image findings (closed loop).
@@ -10,11 +10,11 @@ import numpy as np, torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
 from report import generate_report, FINDING_TEXT
-print("train_verifier v1")
+print("train_verifier v2 (5 organs + abnormal)")
 random.seed(42); np.random.seed(42); torch.manual_seed(42)
-ORGANS=["breast","thyroid","liver","kidney"]
-FINDINGS=["benign","malignant","normal","fatty","healthy","pathological"]
-PAIRS=[(o,f) for (o,f) in FINDING_TEXT if f not in ("abnormal",) and not (o=="kidney" and f=="normal")]
+ORGANS=["breast","thyroid","liver","kidney","ovary"]
+FINDINGS=["benign","malignant","normal","fatty","healthy","pathological","abnormal"]
+PAIRS=[(o,f) for (o,f) in FINDING_TEXT if o in ORGANS and not (o=="kidney" and f=="normal")]
 SYN={"seen":"noted","features":"characteristics","advised":"recommended","approximately":"about",
      "scanned":"examined","increased":"raised","appears":"looks","suspicious":"concerning"}
 def vary(text):

@@ -1,4 +1,4 @@
-"""HealthUniNet app v21 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v22 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -28,13 +28,14 @@ from gradcam import gradcam
 from preprocess import preprocess
 from report import generate_report, verify_report, render_text_bn
 import re as _re
-FINDINGS_ALL = ["benign", "malignant", "normal", "fatty", "healthy", "pathological"]
+FINDINGS_ALL = ["benign", "malignant", "normal", "fatty", "healthy", "pathological", "abnormal"]
+VERIFIER_ORGANS = ["breast", "thyroid", "liver", "kidney", "ovary"]
 class _Verifier(nn.Module):
     def __init__(self, vocab_size):
         super().__init__()
         self.emb = nn.Embedding(vocab_size, 64, padding_idx=0)
         self.gru = nn.GRU(64, 128, batch_first=True, bidirectional=True)
-        self.organ_head = nn.Linear(256, 4)
+        self.organ_head = nn.Linear(256, len(VERIFIER_ORGANS))
         self.find_head = nn.Linear(256, len(FINDINGS_ALL))
     def forward(self, x):
         _, h = self.gru(self.emb(x)); h = torch.cat([h[0], h[1]], 1)
@@ -54,7 +55,7 @@ def learned_verify(text):
     ids = ids + [0] * (80 - len(ids))
     with torch.no_grad():
         po, pf = m(torch.tensor([ids]))
-    return ORGANS[int(po.argmax(1))], FINDINGS_ALL[int(pf.argmax(1))]
+    return VERIFIER_ORGANS[int(po.argmax(1))], FINDINGS_ALL[int(pf.argmax(1))]
 from train_transfer import TransferModel
 
 ORGANS = ["breast", "thyroid", "liver", "kidney", "gallbladder", "spleen", "pancreas", "ovary"]
@@ -199,7 +200,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v21"
+        "research prototype, not a diagnostic device. Version: app v22"
     )
 
     uploaded = st.file_uploader(
