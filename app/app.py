@@ -1,4 +1,4 @@
-"""HealthUniNet app v13 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v15 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -60,7 +60,7 @@ from train_transfer import TransferModel
 ORGANS = ["breast", "thyroid", "liver", "kidney"]
 DISEASES = {
     "breast": (["benign", "malignant", "normal"], "models/busi_combined.pt", 3),
-    "thyroid": (["benign", "malignant"], "models/thyroid_raw.pt", 2),
+    "thyroid": (["benign", "malignant"], "models/thyroid_combined.pt", 2),
     "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
     "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
 }
@@ -190,7 +190,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v13"
+        "research prototype, not a diagnostic device. Version: app v15"
     )
 
     uploaded = st.file_uploader(
@@ -219,7 +219,9 @@ def main():
     _bgr = cv2.imread(tmp_path)
     _hsv = cv2.cvtColor(_bgr, cv2.COLOR_BGR2HSV)
     _sat = float(_hsv[:, :, 1].mean())
-    if _sat > 40:
+    _gray = cv2.cvtColor(_bgr, cv2.COLOR_BGR2GRAY)
+    _dark = float((_gray < 30).mean())
+    if _sat > 40 and _dark < 0.15:
         st.error("This image looks colourful - it may not be an ultrasound image. Please upload a grayscale ultrasound scan.")
         st.stop()
     organ = ORGANS[int(organ_probs.argmax())]

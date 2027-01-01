@@ -65,18 +65,50 @@ def organ_split(split):
         busbra_imgs = np.stack([preprocess(f"data/busbra/BUSBRA/Images/{i}.png") for i in bpart["ID"]])
         np.save(bcache, busbra_imgs)
     breast_imgs = np.concatenate([breast_imgs, busbra_imgs])
-    images = np.concatenate([breast_imgs, thyroid_imgs, liver_imgs, kidney_imgs])
+    # Samorita Bangladeshi liver/kidney (unique by md5, stratified split seed 42)
+    import hashlib
+    from sklearn.model_selection import train_test_split as _tts
+    base = "data/samorita/dataset publish"
+    seen = set(); sam = []
+    for coll in ["organ_classification_1", "organ_classification_2"]:
+        for folder, lab in [("Liver", 2), ("Kidney", 3)]:
+            d = os.path.join(base, coll, folder)
+            if not os.path.isdir(d):
+                continue
+            for f in sorted(os.listdir(d)):
+                p = os.path.join(d, f)
+                if not os.path.isfile(p):
+                    continue
+                h = hashlib.md5(open(p, "rb").read()).hexdigest()
+                if h in seen:
+                    continue
+                seen.add(h); sam.append((p, lab))
+    sam_paths = [p for p, _ in sam]; sam_y = np.array([l for _, l in sam])
+    idx = np.arange(len(sam))
+    itr, ite = _tts(idx, test_size=0.15, random_state=42, stratify=sam_y)
+    itr, iva = _tts(itr, test_size=0.176, random_state=42, stratify=sam_y[itr])
+    spart = {"train": itr, "val": iva, "test": ite}[split]
+    scache = f"data/cache_samorita_{split}.npy"
+    if os.path.exists(scache) and len(np.load(scache)) == len(spart):
+        sam_imgs = np.load(scache)
+    else:
+        sam_imgs = np.stack([preprocess(sam_paths[i]) for i in spart])
+        np.save(scache, sam_imgs)
+    sam_labels = sam_y[spart]
+    images = np.concatenate([breast_imgs, thyroid_imgs, liver_imgs, kidney_imgs, sam_imgs])
     labels = np.concatenate(
         [
             np.zeros(len(breast_imgs), dtype=int),
             np.ones(len(thyroid_df), dtype=int),
             np.full(len(liver_df), 2, dtype=int),
             np.full(len(kidney_df), 3, dtype=int),
+            sam_labels,
         ]
     )
     print(
         f"{split}: breast {len(breast_imgs)} + thyroid {len(thyroid_df)} "
-        f"+ liver {len(liver_df)} + kidney {len(kidney_df)} = {len(labels)}"
+        f"+ liver {len(liver_df)} + kidney {len(kidney_df)} "
+        f"+ samorita {len(sam_labels)} (liver {int((sam_labels==2).sum())} kidney {int((sam_labels==3).sum())}) = {len(labels)}"
     )
     return images, labels
 
@@ -148,7 +180,7 @@ def train_epochs(model, train_dl, val_dl, criterion, optimizer, epochs, phase, b
 
 
 def main():
-    print(f"train_organ v5 (augmentation: rotate/noise/contrast) | device: {DEVICE}")
+    print(f"train_organ v6 (+ Samorita Bangladeshi liver/kidney) | device: {DEVICE}")
     torch.manual_seed(42)
 
     train_imgs, train_labels = organ_split("train")
