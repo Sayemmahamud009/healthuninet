@@ -1,4 +1,4 @@
-"""HealthUniNet app v19 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v21 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -63,6 +63,7 @@ DISEASES = {
     "thyroid": (["benign", "malignant"], "models/thyroid_combined.pt", 2),
     "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
     "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
+    "ovary": (["normal", "abnormal"], "models/ovary_anomaly.pt", 2),
 }
 # The segmentation model was trained on breast (BUSI) + thyroid (TN3K)
 # masks only, so it is not applied to liver images.
@@ -198,7 +199,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v19"
+        "research prototype, not a diagnostic device. Version: app v21"
     )
 
     uploaded = st.file_uploader(
@@ -336,10 +337,8 @@ def main():
             f"bounding box {bbox[0]} x {bbox[1]} px (256 x 256 image)."
         )
 
-    st.write("Organ probabilities:")
-    for name, p in zip(ORGANS, organ_probs.tolist()):
-        st.write(f"{name}: {p:.3f}")
-        st.progress(float(p))
+    st.write(f"{organ}: {organ_conf:.3f}")
+    st.progress(float(organ_conf))
     st.write(f"{organ} disease probabilities:")
     for name, p in zip(classes, probs.tolist()):
         st.write(f"{name}: {p:.3f}")

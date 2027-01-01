@@ -1,4 +1,4 @@
-"""report v2 (kidney wording + Bangla) - structured report generation + closed-loop verification (template based).
+"""report v3 (image-specific details + new organs) - structured report generation + closed-loop verification (template based).
 The report is built ONLY from model findings (organ, finding, confidence, lesion size),
 then verified field-by-field against those same findings. Any mismatch or low
 confidence flags the case for manual review. No free-text hallucination possible.
@@ -18,6 +18,14 @@ FINDING_TEXT = {
     ("kidney", "pathological"): "Abnormality is seen in the kidney, further evaluation is advised.",
     ("kidney", "normal"): "Kidney size and echotexture appear within normal limits.",
     ("kidney", "abnormal"): "Abnormality is seen in the kidney, further evaluation is advised.",
+    ("gallbladder", "normal"): "Gallbladder appears within normal limits, no obvious stone or wall thickening seen.",
+    ("gallbladder", "abnormal"): "Abnormality is seen in the gallbladder, further evaluation is advised.",
+    ("spleen", "normal"): "Spleen size and echotexture appear within normal limits.",
+    ("spleen", "abnormal"): "Abnormality is seen in the spleen, further evaluation is advised.",
+    ("pancreas", "normal"): "Pancreas appears within normal limits in the scanned views.",
+    ("pancreas", "abnormal"): "Abnormality is seen in the pancreas, further evaluation is advised.",
+    ("ovary", "normal"): "Ovary appears within normal limits in the scanned views.",
+    ("ovary", "abnormal"): "Abnormality is seen in the ovary, further evaluation is advised.",
 }
 
 RECOMMENDATION = {
@@ -38,7 +46,14 @@ def generate_report(organ, finding, organ_conf, finding_conf, lesion_area_pct=No
         _what = "Kidney region" if organ == "kidney" else "Lesion"
         size_text = (f"{_what} occupies approximately {lesion_area_pct:.1f}% "
                      f"of the scanned image area (segmentation estimate).")
+    if finding_conf >= 0.90:
+        certainty = "The model is highly confident in this finding."
+    elif finding_conf >= 0.65:
+        certainty = "The model is moderately confident in this finding."
+    else:
+        certainty = "Model confidence is low; manual review by a radiologist is strongly advised."
     report = {
+        "certainty_text": certainty,
         "organ": organ,
         "finding": finding,
         "organ_confidence": round(float(organ_conf), 3),
@@ -58,6 +73,8 @@ def render_text(r):
     ]
     if r["size_text"]:
         lines.append(r["size_text"])
+    if r.get("certainty_text"):
+        lines.append(r["certainty_text"])
     lines += [
         f"Impression: {r['finding'].capitalize()} {r['organ']} "
         f"(model confidence {r['finding_confidence']:.2f}).",
@@ -79,6 +96,14 @@ FINDING_TEXT_BN = {
     ("kidney", "pathological"): "Kidney-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
     ("kidney", "normal"): "Kidney-র আকার ও echotexture স্বাভাবিক সীমার মধ্যে আছে।",
     ("kidney", "abnormal"): "Kidney-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("gallbladder", "normal"): "Gallbladder স্বাভাবিক সীমার মধ্যে আছে, স্পষ্ট পাথর বা wall thickening দেখা যাচ্ছে না।",
+    ("gallbladder", "abnormal"): "Gallbladder-এ অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("spleen", "normal"): "Spleen-এর আকার ও echotexture স্বাভাবিক সীমার মধ্যে আছে।",
+    ("spleen", "abnormal"): "Spleen-এ অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("pancreas", "normal"): "স্ক্যান করা view-তে pancreas স্বাভাবিক সীমার মধ্যে আছে।",
+    ("pancreas", "abnormal"): "Pancreas-এ অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("ovary", "normal"): "স্ক্যান করা view-তে ovary স্বাভাবিক সীমার মধ্যে আছে।",
+    ("ovary", "abnormal"): "Ovary-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
 }
 RECOMMENDATION_BN = {
     "benign": "চিকিৎসকের পরামর্শ অনুযায়ী clinical correlation ও follow-up ultrasound।",
@@ -88,8 +113,7 @@ RECOMMENDATION_BN = {
     "pathological": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
     "abnormal": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
 }
-ORGAN_BN = {"breast": "Breast (স্তন)", "thyroid": "Thyroid (থাইরয়েড)",
-            "liver": "Liver (যকৃত)", "kidney": "Kidney (কিডনি)"}
+ORGAN_BN = {"breast": "Breast (স্তন)", "thyroid": "Thyroid (থাইরয়েড)", "liver": "Liver (যকৃত)", "kidney": "Kidney (কিডনি)", "gallbladder": "Gallbladder (পিত্তথলি)", "spleen": "Spleen (প্লীহা)", "pancreas": "Pancreas (অগ্ন্যাশয়)", "ovary": "Ovary (ডিম্বাশয়)"}
 
 def render_text_bn(r):
     lines = [
@@ -99,6 +123,8 @@ def render_text_bn(r):
     ]
     if r["size_text"]:
         lines.append(r["size_text"])
+    if r.get("certainty_text"):
+        lines.append(r["certainty_text"])
     lines += [
         f"Impression: {r['finding'].capitalize()} {r['organ']} "
         f"(model confidence {r['finding_confidence']:.2f})।",
@@ -127,7 +153,7 @@ def verify_report(report, organ, finding, organ_conf, finding_conf):
     return len(problems) == 0, problems
 
 if __name__ == "__main__":
-    print("report v2 (kidney wording + Bangla) self-test")
+    print("report v3 (image-specific details + new organs) self-test")
     cases = [
         ("breast", "malignant", 1.00, 0.86, 12.4),
         ("thyroid", "benign", 1.00, 0.78, 8.1),
