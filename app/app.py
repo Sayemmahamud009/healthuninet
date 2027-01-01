@@ -1,4 +1,4 @@
-"""HealthUniNet app v17 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v18 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -198,20 +198,44 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v17"
+        "research prototype, not a diagnostic device. Version: app v18"
     )
 
     uploaded = st.file_uploader(
-        "Upload an ultrasound image (breast, thyroid, liver or kidney)",
-        type=["png", "jpg", "jpeg"],
+        "Upload an ultrasound image or video (breast, thyroid, liver or kidney)",
+        type=["png", "jpg", "jpeg", "mp4", "avi", "mov"],
     )
     if uploaded is None:
-        st.info("Upload an image: the system detects the organ, then the disease.")
+        st.info("Upload an image or video: the system detects the organ, then the disease.")
         return
 
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
-        tmp.write(uploaded.getbuffer())
-        tmp_path = tmp.name
+    _is_video = uploaded.name.lower().endswith((".mp4", ".avi", ".mov"))
+    if _is_video:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as _vt:
+            _vt.write(uploaded.getbuffer())
+            _vpath = _vt.name
+        _cap = cv2.VideoCapture(_vpath)
+        _total = int(_cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+        _frames = []
+        for _i in range(10):
+            _cap.set(cv2.CAP_PROP_POS_FRAMES, int(_total * _i / 10))
+            _ok, _fr = _cap.read()
+            if _ok:
+                _frames.append(_fr)
+        _cap.release()
+        if not _frames:
+            st.error("Could not read frames from this video.")
+            st.stop()
+        # middle frame is analysed in detail; frame count shown to user
+        st.info(f"Video: {len(_frames)} frames sampled, middle frame analysed below.")
+        _mid = _frames[len(_frames) // 2]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+            tmp_path = tmp.name
+        cv2.imwrite(tmp_path, _mid)
+    else:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+            tmp.write(uploaded.getbuffer())
+            tmp_path = tmp.name
 
     organ_model, disease_models, seg_models = load_models()
     processed = preprocess(tmp_path)
