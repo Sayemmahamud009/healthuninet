@@ -1,0 +1,300 @@
+"""HealthUniNet app v5 - organ routing + disease + Grad-CAM + segmentation
+mask with lesion size + structured report with closed-loop verification
++ PDF report download.
+
+Run from the project root (healthuninet/) with the venv activated:
+    streamlit run app/app.py
+
+Needs models/seg_unet.pt (downloaded from Kaggle) for the segmentation
+mask. Without it the app still runs and simply skips the mask, so the
+report is generated without a lesion size.
+Research prototype only - not a diagnostic device.
+"""
+
+import os
+import sys
+import tempfile
+import textwrap
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+import cv2
+import numpy as np
+import streamlit as st
+import torch
+import torch.nn as nn
+
+from gradcam import gradcam
+from preprocess import preprocess
+from report import generate_report, verify_report
+from train_transfer import TransferModel
+
+ORGANS = ["breast", "thyroid", "liver", "kidney"]
+DISEASES = {
+    "breast": (["benign", "malignant", "normal"], "models/busi_mobilenet.pt", 3),
+    "thyroid": (["benign", "malignant"], "models/thyroid_mobilenet.pt", 2),
+    "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
+    "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
+}
+# The segmentation model was trained on breast (BUSI) + thyroid (TN3K)
+# masks only, so it is not applied to liver images.
+SEG_ORGANS = ("breast", "thyroid")
+SEG_MODEL_PATH = "models/seg_unet.pt"
+CONFIDENCE_THRESHOLD = 0.65
+
+
+# --- Segmentation model: identical architecture to the Kaggle notebook ---
+class Block(nn.Module):
+    def __init__(self, cin, cout):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv2d(cin, cout, 3, padding=1), nn.BatchNorm2d(cout),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(cout, cout, 3, padding=1), nn.BatchNorm2d(cout),
+            nn.ReLU(inplace=True))
+
+    def forward(self, x):
+        return self.net(x)
+
+
+class SmallUNet(nn.Module):
+    def __init__(self, base=32):
+        super().__init__()
+        self.e1 = Block(1, base)
+        self.e2 = Block(base, base * 2)
+        self.e3 = Block(base * 2, base * 4)
+        self.e4 = Block(base * 4, base * 8)
+        self.pool = nn.MaxPool2d(2)
+        self.up3 = nn.ConvTranspose2d(base * 8, base * 4, 2, stride=2)
+        self.d3 = Block(base * 8, base * 4)
+        self.up2 = nn.ConvTranspose2d(base * 4, base * 2, 2, stride=2)
+        self.d2 = Block(base * 4, base * 2)
+        self.up1 = nn.ConvTranspose2d(base * 2, base, 2, stride=2)
+        self.d1 = Block(base * 2, base)
+        self.out = nn.Conv2d(base, 1, 1)
+
+    def forward(self, x):
+        e1 = self.e1(x)
+        e2 = self.e2(self.pool(e1))
+        e3 = self.e3(self.pool(e2))
+        e4 = self.e4(self.pool(e3))
+        d3 = self.d3(torch.cat([self.up3(e4), e3], 1))
+        d2 = self.d2(torch.cat([self.up2(d3), e2], 1))
+        d1 = self.d1(torch.cat([self.up1(d2), e1], 1))
+        return self.out(d1)
+
+
+@st.cache_resource
+def load_models():
+    organ_model = TransferModel(num_classes=4)
+    organ_model.load_state_dict(
+        torch.load("models/organ_mobilenet.pt", map_location="cpu")
+    )
+    organ_model.eval()
+    disease_models = {}
+    for organ, (_, path, num_classes) in DISEASES.items():
+        m = TransferModel(num_classes=num_classes)
+        m.load_state_dict(torch.load(path, map_location="cpu"))
+        m.eval()
+        disease_models[organ] = m
+    seg_model = None
+    if os.path.exists(SEG_MODEL_PATH):
+        seg_model = SmallUNet(base=32)
+        seg_model.load_state_dict(
+            torch.load(SEG_MODEL_PATH, map_location="cpu")
+        )
+        seg_model.eval()
+    return organ_model, disease_models, seg_model
+
+
+def segment(seg_model, processed):
+    """Return (mask 0/1 uint8 256x256, lesion area %, bbox w x h in px)."""
+    x = torch.from_numpy(processed).float().unsqueeze(0).unsqueeze(0) / 255.0
+    with torch.no_grad():
+        prob = torch.sigmoid(seg_model(x))[0, 0].numpy()
+    mask = (prob > 0.5).astype(np.uint8)
+    area_pct = float(mask.mean() * 100.0)
+    ys, xs = np.where(mask > 0)
+    if len(xs) == 0:
+        return mask, 0.0, (0, 0)
+    bbox = (int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
+    return mask, area_pct, bbox
+
+
+def make_pdf(text):
+    """Minimal one-page PDF from plain text, no extra library needed."""
+    lines = []
+    for raw in text.split("\n"):
+        lines.extend(textwrap.wrap(raw, width=88) or [""])
+    stream = ["BT /F1 11 Tf 50 800 Td 14 TL"]
+    for i, line in enumerate(lines[:52]):
+        esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream.append(f"({esc}) Tj" + (" T*" if i < len(lines) - 1 else ""))
+    stream.append("ET")
+    content = "\n".join(stream).encode("latin-1", "replace")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n"
+        + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n".encode()
+    pdf += b"0000000000 65535 f \n"
+    for off in offsets:
+        pdf += f"{off:010d} 00000 n \n".encode()
+    pdf += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF").encode()
+    return bytes(pdf)
+
+
+def main():
+    st.set_page_config(page_title="HealthUniNet", layout="wide")
+    st.title("HealthUniNet")
+    st.caption(
+        "Unified explainable multi-organ ultrasound diagnosis - "
+        "research prototype, not a diagnostic device. Version: app v5"
+    )
+
+    uploaded = st.file_uploader(
+        "Upload an ultrasound image (breast, thyroid, liver or kidney)",
+        type=["png", "jpg", "jpeg"],
+    )
+    if uploaded is None:
+        st.info("Upload an image: the system detects the organ, then the disease.")
+        return
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+        tmp.write(uploaded.getbuffer())
+        tmp_path = tmp.name
+
+    organ_model, disease_models, seg_model = load_models()
+    processed = preprocess(tmp_path)
+    processed_std = processed.copy()  # segmentation was trained on this
+
+    def to_tensor(img):
+        x = torch.from_numpy(img).float() / 255.0
+        return x.unsqueeze(0).unsqueeze(0)
+
+    with torch.no_grad():
+        organ_probs = torch.softmax(organ_model(to_tensor(processed)), dim=1)[0]
+    organ = ORGANS[int(organ_probs.argmax())]
+    organ_conf = float(organ_probs.max())
+
+    classes = DISEASES[organ][0]
+    model = disease_models[organ]
+    if organ == "liver":
+        raw = cv2.imread(tmp_path, cv2.IMREAD_GRAYSCALE)
+        processed = cv2.resize(raw, (256, 256))
+    x = to_tensor(processed)
+    x.requires_grad_(True)
+    with torch.no_grad():
+        probs = torch.softmax(model(x), dim=1)[0]
+    pred = int(probs.argmax())
+    finding = classes[pred]
+    finding_conf = float(probs[pred])
+    cam, _ = gradcam(model, x, pred)
+
+    heatmap = cv2.applyColorMap((cam * 255).astype(np.uint8), cv2.COLORMAP_JET)
+    heatmap = cv2.cvtColor(heatmap, cv2.COLOR_BGR2RGB)
+    base = cv2.cvtColor(processed, cv2.COLOR_GRAY2RGB)
+    overlay = cv2.addWeighted(base, 0.6, heatmap, 0.4, 0)
+
+    # --- Segmentation mask + lesion size (breast / thyroid only) ---
+    lesion_area_pct = None
+    mask_overlay = None
+    bbox = None
+    if organ in SEG_ORGANS:
+        if seg_model is not None:
+            mask, lesion_area_pct, bbox = segment(seg_model, processed_std)
+            mask_overlay = cv2.cvtColor(processed_std, cv2.COLOR_GRAY2RGB)
+            mask_overlay[mask > 0] = (
+                0.5 * mask_overlay[mask > 0] + np.array([127, 0, 0])
+            ).astype(np.uint8)
+            contours, _ = cv2.findContours(
+                mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            cv2.drawContours(mask_overlay, contours, -1, (255, 0, 0), 2)
+        else:
+            st.warning(
+                "Segmentation model not found (models/seg_unet.pt) - "
+                "showing classification and report without lesion size."
+            )
+
+    cols = st.columns(4 if mask_overlay is not None else 3)
+    with cols[0]:
+        st.image(uploaded, caption="Uploaded image", width="stretch")
+    with cols[1]:
+        st.image(processed, caption="Processed", width="stretch")
+    with cols[2]:
+        st.image(overlay, caption="Grad-CAM heatmap", width="stretch")
+    if mask_overlay is not None:
+        with cols[3]:
+            st.image(mask_overlay, caption="Lesion segmentation", width="stretch")
+
+    st.subheader(
+        f"Organ: {organ} (confidence {organ_conf:.2f}) | "
+        f"Finding: {finding} (confidence {finding_conf:.2f})"
+    )
+    if lesion_area_pct is not None and finding != "normal":
+        st.write(
+            f"Lesion size (segmentation estimate): "
+            f"{lesion_area_pct:.1f}% of image area, "
+            f"bounding box {bbox[0]} x {bbox[1]} px (256 x 256 image)."
+        )
+
+    st.write("Organ probabilities:")
+    for name, p in zip(ORGANS, organ_probs.tolist()):
+        st.write(f"{name}: {p:.3f}")
+        st.progress(float(p))
+    st.write(f"{organ} disease probabilities:")
+    for name, p in zip(classes, probs.tolist()):
+        st.write(f"{name}: {p:.3f}")
+        st.progress(float(p))
+
+    if finding_conf < CONFIDENCE_THRESHOLD or organ_conf < CONFIDENCE_THRESHOLD:
+        st.warning("Low confidence - flag for manual review by a clinician.")
+    else:
+        st.success("Confidence above threshold.")
+
+    # --- Structured report + closed-loop verification ---
+    report = generate_report(
+        organ, finding, organ_conf, finding_conf,
+        lesion_area_pct=lesion_area_pct,
+    )
+    ok, problems = verify_report(
+        report, organ, finding, organ_conf, finding_conf
+    )
+    st.subheader("Structured report")
+    st.text(report["text"])
+    if ok:
+        st.success("Report verification: PASSED - report matches image findings.")
+    else:
+        st.warning(
+            "Report verification: FLAGGED FOR MANUAL REVIEW - "
+            + "; ".join(problems)
+        )
+    st.download_button(
+        "Download report (PDF)",
+        data=make_pdf(report["text"]),
+        file_name=f"healthuninet_{organ}_{finding}_report.pdf",
+        mime="application/pdf",
+    )
+
+    st.caption(
+        "AI-assisted result for research only. Final diagnostic "
+        "responsibility remains with the treating physician."
+    )
+    os.unlink(tmp_path)
+
+
+if __name__ == "__main__":
+    main()
