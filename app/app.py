@@ -1,4 +1,4 @@
-"""HealthUniNet app v15 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v17 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -26,7 +26,7 @@ import torch.nn as nn
 
 from gradcam import gradcam
 from preprocess import preprocess
-from report import generate_report, verify_report
+from report import generate_report, verify_report, render_text_bn
 import re as _re
 FINDINGS_ALL = ["benign", "malignant", "normal", "fatty", "healthy", "pathological"]
 class _Verifier(nn.Module):
@@ -140,8 +140,16 @@ def segment(seg_model, processed):
     """Return (mask 0/1 uint8 256x256, lesion area %, bbox w x h in px)."""
     x = torch.from_numpy(processed).float().unsqueeze(0).unsqueeze(0) / 255.0
     with torch.no_grad():
-        prob = torch.sigmoid(seg_model(x))[0, 0].numpy()
-    mask = (prob > 0.5).astype(np.uint8)
+        # test-time augmentation: average original + horizontal flip
+        p1 = torch.sigmoid(seg_model(x))[0, 0].numpy()
+        p2 = torch.sigmoid(seg_model(torch.flip(x, dims=[3])))[0, 0].numpy()[:, ::-1]
+        prob = (p1 + p2) / 2.0
+    mask = (prob > 0.35).astype(np.uint8)
+    # keep only the largest connected component (removes speckles)
+    _n, _lab, _stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if _n > 1:
+        _big = 1 + int(np.argmax(_stats[1:, cv2.CC_STAT_AREA]))
+        mask = (_lab == _big).astype(np.uint8)
     area_pct = float(mask.mean() * 100.0)
     ys, xs = np.where(mask > 0)
     if len(xs) == 0:
@@ -190,7 +198,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v15"
+        "research prototype, not a diagnostic device. Version: app v17"
     )
 
     uploaded = st.file_uploader(
@@ -285,7 +293,7 @@ def main():
         st.image(overlay, caption="Grad-CAM heatmap", width="stretch")
     if mask_overlay is not None:
         with cols[3]:
-            st.image(mask_overlay, caption="Lesion segmentation", width="stretch")
+            st.image(mask_overlay, caption=("Kidney segmentation" if organ == "kidney" else "Lesion segmentation"), width="stretch")
 
     st.subheader(
         f"Organ: {organ} (confidence {organ_conf:.2f}) | "
@@ -293,7 +301,7 @@ def main():
     )
     if lesion_area_pct is not None and finding != "normal":
         st.write(
-            f"Lesion size (segmentation estimate): "
+            f"{'Kidney region size' if organ == 'kidney' else 'Lesion size'} (segmentation estimate): "
             f"{lesion_area_pct:.1f}% of image area, "
             f"bounding box {bbox[0]} x {bbox[1]} px (256 x 256 image)."
         )
@@ -325,6 +333,8 @@ def main():
     )
     st.subheader("Structured report")
     st.text(report["text"])
+    st.subheader("বাংলা রিপোর্ট")
+    st.text(render_text_bn(report))
     if ok:
         st.success("Report verification: PASSED - report matches image findings.")
     else:

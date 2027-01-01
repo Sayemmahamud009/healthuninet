@@ -1,4 +1,4 @@
-"""report v1 - structured report generation + closed-loop verification (template based).
+"""report v2 (kidney wording + Bangla) - structured report generation + closed-loop verification (template based).
 The report is built ONLY from model findings (organ, finding, confidence, lesion size),
 then verified field-by-field against those same findings. Any mismatch or low
 confidence flags the case for manual review. No free-text hallucination possible.
@@ -35,7 +35,8 @@ def generate_report(organ, finding, organ_conf, finding_conf, lesion_area_pct=No
                                   f"Finding '{finding}' noted in the {organ}.")
     size_text = None
     if lesion_area_pct is not None and finding not in ("normal",):
-        size_text = (f"Lesion occupies approximately {lesion_area_pct:.1f}% "
+        _what = "Kidney region" if organ == "kidney" else "Lesion"
+        size_text = (f"{_what} occupies approximately {lesion_area_pct:.1f}% "
                      f"of the scanned image area (segmentation estimate).")
     report = {
         "organ": organ,
@@ -66,6 +67,47 @@ def render_text(r):
     ]
     return "\n".join(lines)
 
+FINDING_TEXT_BN = {
+    ("breast", "benign"): "সুনির্দিষ্ট সীমানাযুক্ত হাইপোইকোইক লিশন দেখা যাচ্ছে, বৈশিষ্ট্য benign লিশনের পক্ষে।",
+    ("breast", "malignant"): "অনিয়মিত হাইপোইকোইক মাস দেখা যাচ্ছে, বৈশিষ্ট্য malignancy-র জন্য সন্দেহজনক।",
+    ("breast", "normal"): "স্ক্যান করা breast টিস্যুতে কোনো focal লিশন পাওয়া যায়নি।",
+    ("thyroid", "benign"): "Thyroid nodule দেখা যাচ্ছে, বৈশিষ্ট্য benign nodule-এর পক্ষে।",
+    ("thyroid", "malignant"): "Thyroid nodule দেখা যাচ্ছে, বৈশিষ্ট্য malignancy-র জন্য সন্দেহজনক।",
+    ("liver", "normal"): "Liver-এর echotexture স্বাভাবিক সীমার মধ্যে আছে।",
+    ("liver", "fatty"): "Liver-এর echogenicity বেড়ে গেছে, যা fatty infiltration (steatosis)-এর সাথে সামঞ্জস্যপূর্ণ।",
+    ("kidney", "healthy"): "Kidney-র আকার ও echotexture স্বাভাবিক সীমার মধ্যে আছে।",
+    ("kidney", "pathological"): "Kidney-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("kidney", "normal"): "Kidney-র আকার ও echotexture স্বাভাবিক সীমার মধ্যে আছে।",
+    ("kidney", "abnormal"): "Kidney-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+}
+RECOMMENDATION_BN = {
+    "benign": "চিকিৎসকের পরামর্শ অনুযায়ী clinical correlation ও follow-up ultrasound।",
+    "malignant": "জরুরি specialist মূল্যায়ন ও histopathological confirmation (FNAC/biopsy) পরামর্শ দেওয়া হচ্ছে।",
+    "normal": "তাৎক্ষণিক হস্তক্ষেপের প্রয়োজন নেই; নিয়মিত follow-up।",
+    "fatty": "জীবনযাত্রা পরিবর্তন ও metabolic মূল্যায়ন (lipid profile, LFT, blood sugar) চিকিৎসকের পরামর্শ অনুযায়ী।",
+    "pathological": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
+    "abnormal": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
+}
+ORGAN_BN = {"breast": "Breast (স্তন)", "thyroid": "Thyroid (থাইরয়েড)",
+            "liver": "Liver (যকৃত)", "kidney": "Kidney (কিডনি)"}
+
+def render_text_bn(r):
+    lines = [
+        "আল্ট্রাসাউন্ড রিপোর্ট (AI-সহায়ক, গবেষণা প্রোটোটাইপ)",
+        f"পরীক্ষিত অঙ্গ: {ORGAN_BN.get(r['organ'], r['organ'])}",
+        f"Findings: {FINDING_TEXT_BN.get((r['organ'], r['finding']), r['findings_text'])}",
+    ]
+    if r["size_text"]:
+        lines.append(r["size_text"])
+    lines += [
+        f"Impression: {r['finding'].capitalize()} {r['organ']} "
+        f"(model confidence {r['finding_confidence']:.2f})।",
+        f"পরামর্শ: {RECOMMENDATION_BN.get(r['finding'], r['recommendation'])}",
+        "নোট: এটি শুধুমাত্র গবেষণার জন্য AI-সহায়ক ফলাফল। চূড়ান্ত রোগনির্ণয়ের "
+        "দায়িত্ব চিকিৎসকের।",
+    ]
+    return "\n".join(lines)
+
 def verify_report(report, organ, finding, organ_conf, finding_conf):
     """Closed-loop check: report fields must match the image findings.
     Returns (ok, problems list)."""
@@ -85,7 +127,7 @@ def verify_report(report, organ, finding, organ_conf, finding_conf):
     return len(problems) == 0, problems
 
 if __name__ == "__main__":
-    print("report v1 self-test")
+    print("report v2 (kidney wording + Bangla) self-test")
     cases = [
         ("breast", "malignant", 1.00, 0.86, 12.4),
         ("thyroid", "benign", 1.00, 0.78, 8.1),
