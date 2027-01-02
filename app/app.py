@@ -1,4 +1,4 @@
-"""HealthUniNet app v23 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v24 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -57,6 +57,35 @@ def learned_verify(text):
         po, pf = m(torch.tensor([ids]))
     return VERIFIER_ORGANS[int(po.argmax(1))], FINDINGS_ALL[int(pf.argmax(1))]
 from train_transfer import TransferModel
+from torchvision.models import efficientnet_b0, EfficientNet_B0_Weights
+
+_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+_STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+
+
+class EfficientNetModel(nn.Module):
+    """EfficientNet-B0 disease classifier (breast/thyroid upgrade, app v24).
+    Same interface as TransferModel: .features for Grad-CAM, grayscale in."""
+    def __init__(self, num_classes):
+        super().__init__()
+        m = efficientnet_b0(weights=EfficientNet_B0_Weights.IMAGENET1K_V1)
+        self.features = m.features
+        self.avgpool = m.avgpool
+        self.classifier = nn.Sequential(
+            nn.Flatten(), nn.Dropout(0.3), nn.Linear(1280, num_classes))
+
+    def forward(self, x):
+        x = x.repeat(1, 3, 1, 1)
+        x = (x - _MEAN.to(x.device)) / _STD.to(x.device)
+        return self.classifier(self.avgpool(self.features(x)))
+
+
+# organs upgraded to EfficientNet-B0 (baseline comparison 2027-01-02);
+# weights are the baseline checkpoints downloaded from Kaggle
+EFFICIENTNET_ORGANS = {
+    "breast": "models/baseline_efficientnet_b0_breast.pt",
+    "thyroid": "models/baseline_efficientnet_b0_thyroid.pt",
+}
 
 ORGANS = ["breast", "thyroid", "liver", "kidney", "gallbladder", "spleen", "pancreas", "ovary"]
 DISEASES = {
@@ -128,8 +157,15 @@ def load_models():
     organ_model.eval()
     disease_models = {}
     for organ, (_, path, num_classes) in DISEASES.items():
-        m = TransferModel(num_classes=num_classes)
-        m.load_state_dict(torch.load(path, map_location="cpu"), strict=False)
+        eff_path = EFFICIENTNET_ORGANS.get(organ)
+        if eff_path and os.path.exists(eff_path):
+            m = EfficientNetModel(num_classes=num_classes)
+            m.load_state_dict(torch.load(eff_path, map_location="cpu"),
+                              strict=False)
+        else:
+            m = TransferModel(num_classes=num_classes)
+            m.load_state_dict(torch.load(path, map_location="cpu"),
+                              strict=False)
         m.eval()
         disease_models[organ] = m
     seg_models = {}
@@ -205,7 +241,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v23"
+        "research prototype, not a diagnostic device. Version: app v24"
     )
 
     uploaded = st.file_uploader(
