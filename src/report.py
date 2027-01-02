@@ -1,4 +1,4 @@
-"""report v3 (image-specific details + new organs) - structured report generation + closed-loop verification (template based).
+"""report v4 (gallbladder disease classes, cautious wording) - structured report generation + closed-loop verification (template based).
 The report is built ONLY from model findings (organ, finding, confidence, lesion size),
 then verified field-by-field against those same findings. Any mismatch or low
 confidence flags the case for manual review. No free-text hallucination possible.
@@ -20,6 +20,14 @@ FINDING_TEXT = {
     ("kidney", "abnormal"): "Abnormality is seen in the kidney, further evaluation is advised.",
     ("gallbladder", "normal"): "Gallbladder appears within normal limits, no obvious stone or wall thickening seen.",
     ("gallbladder", "abnormal"): "Abnormality is seen in the gallbladder, further evaluation is advised.",
+    ("gallbladder", "gallstones"): "Gallbladder pattern most resembles gallstones. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "cholecystitis"): "Gallbladder pattern most resembles cholecystitis. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "membranous/gangrenous cholecystitis"): "Gallbladder pattern most resembles membranous/gangrenous cholecystitis. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "perforation"): "Gallbladder pattern most resembles perforation. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "polyps/cholesterol crystals"): "Gallbladder pattern most resembles polyps/cholesterol crystals. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "adenomyomatosis"): "Gallbladder pattern most resembles adenomyomatosis. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "carcinoma"): "Gallbladder pattern most resembles carcinoma. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
+    ("gallbladder", "gallbladder wall thickening"): "Gallbladder pattern most resembles gallbladder wall thickening. Note: this model was trained only on gallbladder disease images and cannot confirm a normal gallbladder; a normal gallbladder can produce a similar pattern. Specialist confirmation is required.",
     ("spleen", "normal"): "Spleen size and echotexture appear within normal limits.",
     ("spleen", "abnormal"): "Abnormality is seen in the spleen, further evaluation is advised.",
     ("pancreas", "normal"): "Pancreas appears within normal limits in the scanned views.",
@@ -35,6 +43,14 @@ RECOMMENDATION = {
     "fatty": "Lifestyle modification and metabolic evaluation (lipid profile, LFT, blood sugar) as advised by the treating physician.",
     "pathological": "Specialist referral for further evaluation is advised.",
     "abnormal": "Specialist referral for further evaluation is advised.",
+    "gallstones": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "cholecystitis": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "membranous/gangrenous cholecystitis": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "perforation": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "polyps/cholesterol crystals": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "adenomyomatosis": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "carcinoma": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
+    "gallbladder wall thickening": "Specialist (hepatobiliary) referral for confirmation is advised; do not treat on this AI result alone.",
 }
 
 def generate_report(organ, finding, organ_conf, finding_conf, lesion_area_pct=None):
@@ -98,6 +114,14 @@ FINDING_TEXT_BN = {
     ("kidney", "abnormal"): "Kidney-তে অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
     ("gallbladder", "normal"): "Gallbladder স্বাভাবিক সীমার মধ্যে আছে, স্পষ্ট পাথর বা wall thickening দেখা যাচ্ছে না।",
     ("gallbladder", "abnormal"): "Gallbladder-এ অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
+    ("gallbladder", "gallstones"): "Gallbladder pattern সবচেয়ে বেশি gallstones-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "cholecystitis"): "Gallbladder pattern সবচেয়ে বেশি cholecystitis-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "membranous/gangrenous cholecystitis"): "Gallbladder pattern সবচেয়ে বেশি membranous/gangrenous cholecystitis-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "perforation"): "Gallbladder pattern সবচেয়ে বেশি perforation-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "polyps/cholesterol crystals"): "Gallbladder pattern সবচেয়ে বেশি polyps/cholesterol crystals-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "adenomyomatosis"): "Gallbladder pattern সবচেয়ে বেশি adenomyomatosis-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "carcinoma"): "Gallbladder pattern সবচেয়ে বেশি carcinoma-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
+    ("gallbladder", "gallbladder wall thickening"): "Gallbladder pattern সবচেয়ে বেশি gallbladder wall thickening-এর মতো। নোট: এই model শুধু gallbladder disease ছবিতে trained, normal gallbladder নিশ্চিত করতে পারে না; normal gallbladder-ও এমন pattern দিতে পারে। Specialist confirmation দরকার।",
     ("spleen", "normal"): "Spleen-এর আকার ও echotexture স্বাভাবিক সীমার মধ্যে আছে।",
     ("spleen", "abnormal"): "Spleen-এ অস্বাভাবিকতা দেখা যাচ্ছে, আরও মূল্যায়ন পরামর্শ দেওয়া হচ্ছে।",
     ("pancreas", "normal"): "স্ক্যান করা view-তে pancreas স্বাভাবিক সীমার মধ্যে আছে।",
@@ -112,6 +136,14 @@ RECOMMENDATION_BN = {
     "fatty": "জীবনযাত্রা পরিবর্তন ও metabolic মূল্যায়ন (lipid profile, LFT, blood sugar) চিকিৎসকের পরামর্শ অনুযায়ী।",
     "pathological": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
     "abnormal": "আরও মূল্যায়নের জন্য specialist referral পরামর্শ দেওয়া হচ্ছে।",
+    "gallstones": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "cholecystitis": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "membranous/gangrenous cholecystitis": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "perforation": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "polyps/cholesterol crystals": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "adenomyomatosis": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "carcinoma": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
+    "gallbladder wall thickening": "নিশ্চিতকরণের জন্য specialist (hepatobiliary) referral পরামর্শ দেওয়া হচ্ছে; শুধু এই AI ফলাফলে চিকিৎসা নয়।",
 }
 ORGAN_BN = {"breast": "Breast (স্তন)", "thyroid": "Thyroid (থাইরয়েড)", "liver": "Liver (যকৃত)", "kidney": "Kidney (কিডনি)", "gallbladder": "Gallbladder (পিত্তথলি)", "spleen": "Spleen (প্লীহা)", "pancreas": "Pancreas (অগ্ন্যাশয়)", "ovary": "Ovary (ডিম্বাশয়)"}
 
@@ -153,7 +185,7 @@ def verify_report(report, organ, finding, organ_conf, finding_conf):
     return len(problems) == 0, problems
 
 if __name__ == "__main__":
-    print("report v3 (image-specific details + new organs) self-test")
+    print("report v4 (gallbladder disease classes, cautious wording) self-test")
     cases = [
         ("breast", "malignant", 1.00, 0.86, 12.4),
         ("thyroid", "benign", 1.00, 0.78, 8.1),

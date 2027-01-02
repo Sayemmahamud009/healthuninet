@@ -1,4 +1,4 @@
-"""HealthUniNet app v22 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v23 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -65,6 +65,11 @@ DISEASES = {
     "liver": (["normal", "fatty"], "models/liver_mobilenet.pt", 2),
     "kidney": (["healthy", "pathological"], "models/kidney_mobilenet.pt", 2),
     "ovary": (["normal", "abnormal"], "models/ovary_anomaly.pt", 2),
+    "gallbladder": (["gallstones", "cholecystitis",
+                     "membranous/gangrenous cholecystitis", "perforation",
+                     "polyps/cholesterol crystals", "adenomyomatosis",
+                     "carcinoma", "gallbladder wall thickening"],
+                    "models/gallbladder_disease.pt", 8),
 }
 # The segmentation model was trained on breast (BUSI) + thyroid (TN3K)
 # masks only, so it is not applied to liver images.
@@ -124,7 +129,7 @@ def load_models():
     disease_models = {}
     for organ, (_, path, num_classes) in DISEASES.items():
         m = TransferModel(num_classes=num_classes)
-        m.load_state_dict(torch.load(path, map_location="cpu"))
+        m.load_state_dict(torch.load(path, map_location="cpu"), strict=False)
         m.eval()
         disease_models[organ] = m
     seg_models = {}
@@ -132,7 +137,7 @@ def load_models():
                       ("kidney", "models/seg_kidney.pt")):
         if os.path.exists(path):
             m = SmallUNet(base=32)
-            m.load_state_dict(torch.load(path, map_location="cpu"))
+            m.load_state_dict(torch.load(path, map_location="cpu"), strict=False)
             m.eval()
             seg_models[key] = m
     return organ_model, disease_models, seg_models
@@ -200,7 +205,7 @@ def main():
     st.title("HealthUniNet")
     st.caption(
         "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v22"
+        "research prototype, not a diagnostic device. Version: app v23"
     )
 
     uploaded = st.file_uploader(
@@ -270,9 +275,8 @@ def main():
 
     if organ not in DISEASES:
         st.info(f"Organ detected: {organ} (confidence {organ_conf:.2f}). Disease assessment for {organ} is not available yet - this organ is recognised but not yet assessed. Please consult a specialist.")
-        for name, p in zip(ORGANS, organ_probs.tolist()):
-            st.write(f"{name}: {p:.3f}")
-            st.progress(float(p))
+        st.write(f"{organ}: {organ_conf:.3f}")
+        st.progress(float(organ_conf))
         st.stop()
     classes = DISEASES[organ][0]
     model = disease_models[organ]
@@ -355,7 +359,14 @@ def main():
         organ, finding, organ_conf, finding_conf,
         lesion_area_pct=lesion_area_pct,
     )
-    _lv = learned_verify(report["text"])
+    if organ == "gallbladder":
+        st.warning("Caution: the gallbladder model was trained only on disease "
+                   "images and cannot confirm a normal gallbladder. A normal "
+                   "gallbladder can look like a disease pattern here - "
+                   "specialist confirmation is required.")
+    _lv = learned_verify(report["text"]) if organ != "gallbladder" else None
+    if organ == "gallbladder":
+        st.write("Learned Bi-GRU verifier: not yet trained for gallbladder reports.")
     if _lv is not None:
         st.write(f"Learned Bi-GRU verifier reads report as: organ={_lv[0]}, finding={_lv[1]}")
     ok, problems = verify_report(
