@@ -1,4 +1,4 @@
-"""HealthUniNet app v24 - organ routing + disease + Grad-CAM + segmentation
+"""HealthUniNet app v28 - organ routing + disease + Grad-CAM + segmentation
 mask with lesion size + structured report with closed-loop verification
 + PDF report download.
 
@@ -64,7 +64,7 @@ _STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
 
 class EfficientNetModel(nn.Module):
-    """EfficientNet-B0 disease classifier (breast/thyroid upgrade, app v24).
+    """EfficientNet-B0 disease classifier (breast/thyroid upgrade, app v28).
     Same interface as TransferModel: .features for Grad-CAM, grayscale in."""
     def __init__(self, num_classes):
         super().__init__()
@@ -236,21 +236,11 @@ def make_pdf(text):
     return bytes(pdf)
 
 
-def main():
-    st.set_page_config(page_title="HealthUniNet", layout="wide")
-    st.title("HealthUniNet")
-    st.caption(
-        "Unified explainable multi-organ ultrasound diagnosis - "
-        "research prototype, not a diagnostic device. Version: app v24"
-    )
-
-    uploaded = st.file_uploader(
-        "Upload an ultrasound image or video (breast, thyroid, liver or kidney)",
-        type=["png", "jpg", "jpeg", "mp4", "avi", "mov"],
-    )
-    if uploaded is None:
-        st.info("Upload an image or video: the system detects the organ, then the disease.")
-        return
+def analyse_file(uploaded, organ_model, disease_models, seg_models,
+                 override_choice=None, show_report=True):
+    """Analyse one uploaded image/video. Returns a summary dict, or None
+    when the file was rejected (non-ultrasound / recognised-only organ).
+    override_choice: organ name chosen by the doctor, or None for auto."""
 
     _is_video = uploaded.name.lower().endswith((".mp4", ".avi", ".mov"))
     if _is_video:
@@ -268,19 +258,21 @@ def main():
         _cap.release()
         if not _frames:
             st.error("Could not read frames from this video.")
-            st.stop()
-        # middle frame is analysed in detail; frame count shown to user
-        st.info(f"Video: {len(_frames)} frames sampled, middle frame analysed below.")
+            return None
+        # middle frame is shown; disease probabilities are averaged
+        # over all sampled frames (multi-frame fusion)
+        st.info(f"Video: {len(_frames)} frames sampled - middle frame "
+                f"shown, probabilities averaged over all frames.")
         _mid = _frames[len(_frames) // 2]
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
             tmp_path = tmp.name
         cv2.imwrite(tmp_path, _mid)
     else:
+        _frames = None
         with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
             tmp.write(uploaded.getbuffer())
             tmp_path = tmp.name
 
-    organ_model, disease_models, seg_models = load_models()
     processed = preprocess(tmp_path)
     processed_std = processed.copy()  # segmentation was trained on this
 
@@ -298,22 +290,21 @@ def main():
     _dark = float((_gray < 30).mean())
     if _sat > 40 and _dark < 0.15:
         st.error("This image looks colourful - it may not be an ultrasound image. Please upload a grayscale ultrasound scan.")
-        st.stop()
+        return None
     organ = ORGANS[int(organ_probs.argmax())]
     organ_conf = float(organ_probs.max())
-    override = st.selectbox(
-        "Organ (auto-detected - doctor can change)",
-        ["Auto: " + organ] + [o for o in ORGANS if o != organ],
-    )
-    if not override.startswith("Auto"):
-        organ = override
+    if override_choice:
+        organ = override_choice
         organ_conf = float(organ_probs[ORGANS.index(organ)])
 
     if organ not in DISEASES:
         st.info(f"Organ detected: {organ} (confidence {organ_conf:.2f}). Disease assessment for {organ} is not available yet - this organ is recognised but not yet assessed. Please consult a specialist.")
         st.write(f"{organ}: {organ_conf:.3f}")
         st.progress(float(organ_conf))
-        st.stop()
+        return {"file": uploaded.name, "organ": organ,
+                "organ_conf": organ_conf, "finding": "not assessed",
+                "finding_conf": 0.0, "classes": None, "probs": None,
+                "lesion_area_pct": None}
     classes = DISEASES[organ][0]
     model = disease_models[organ]
     if organ in ("liver", "breast", "thyroid"):
@@ -323,6 +314,26 @@ def main():
     x.requires_grad_(True)
     with torch.no_grad():
         probs = torch.softmax(model(x), dim=1)[0]
+    if _frames:
+        # multi-frame: average disease probabilities over sampled frames
+        _frame_probs = []
+        for _fr in _frames:
+            with tempfile.NamedTemporaryFile(delete=False,
+                                             suffix=".png") as _ft:
+                _fpath = _ft.name
+            cv2.imwrite(_fpath, _fr)
+            if organ in ("liver", "breast", "thyroid"):
+                _fimg = cv2.resize(
+                    cv2.imread(_fpath, cv2.IMREAD_GRAYSCALE), (256, 256))
+            else:
+                _fimg = preprocess(_fpath)
+            with torch.no_grad():
+                _frame_probs.append(
+                    torch.softmax(model(to_tensor(_fimg)), dim=1)[0])
+            os.unlink(_fpath)
+        probs = torch.stack(_frame_probs).mean(dim=0)
+        st.info(f"Disease probabilities averaged over "
+                f"{len(_frame_probs)} video frames.")
     pred = int(probs.argmax())
     finding = classes[pred]
     finding_conf = float(probs[pred])
@@ -358,7 +369,13 @@ def main():
 
     cols = st.columns(4 if mask_overlay is not None else 3)
     with cols[0]:
-        st.image(uploaded, caption="Uploaded image", width="stretch")
+        if _is_video:
+            _mid_rgb = cv2.cvtColor(_frames[len(_frames) // 2],
+                                    cv2.COLOR_BGR2RGB)
+            st.image(_mid_rgb, caption="Video middle frame",
+                     width="stretch")
+        else:
+            st.image(uploaded, caption="Uploaded image", width="stretch")
     with cols[1]:
         st.image(processed, caption="Processed", width="stretch")
     with cols[2]:
@@ -391,6 +408,13 @@ def main():
         st.success("Confidence above threshold.")
 
     # --- Structured report + closed-loop verification ---
+    if not show_report:
+        os.unlink(tmp_path)
+        return {"file": uploaded.name, "organ": organ,
+                "organ_conf": organ_conf, "finding": finding,
+                "finding_conf": finding_conf, "classes": classes,
+                "probs": probs.tolist(),
+                "lesion_area_pct": lesion_area_pct}
     report = generate_report(
         organ, finding, organ_conf, finding_conf,
         lesion_area_pct=lesion_area_pct,
@@ -421,6 +445,7 @@ def main():
         )
     st.download_button(
         "Download report (PDF)",
+        key=f"pdf_{uploaded.name}",
         data=make_pdf(report["text"]),
         file_name=f"healthuninet_{organ}_{finding}_report.pdf",
         mime="application/pdf",
@@ -431,6 +456,127 @@ def main():
         "responsibility remains with the treating physician."
     )
     os.unlink(tmp_path)
+    return {"file": uploaded.name, "organ": organ,
+            "organ_conf": organ_conf, "finding": finding,
+            "finding_conf": finding_conf, "classes": classes,
+            "probs": probs.tolist(),
+            "lesion_area_pct": lesion_area_pct}
+
+
+def combined_report(summaries):
+    """One combined report from several images of the same organ:
+    average the disease probabilities across images (multi-view fusion)."""
+    usable = [s for s in summaries if s.get("probs")]
+    if not usable:
+        return
+    organs = {}
+    for s in usable:
+        organs.setdefault(s["organ"], []).append(s)
+    st.header("Combined report - all images together")
+    for organ, group in organs.items():
+        classes = group[0]["classes"]
+        avg = np.mean([g["probs"] for g in group], axis=0)
+        pred = int(np.argmax(avg))
+        finding, finding_conf = classes[pred], float(avg[pred])
+        organ_conf = float(np.mean([g["organ_conf"] for g in group]))
+        areas = [g["lesion_area_pct"] for g in group
+                 if g["lesion_area_pct"] is not None]
+        lesion_area_pct = float(np.mean(areas)) if areas else None
+        st.subheader(
+            f"{organ}: {len(group)} image(s) combined | "
+            f"Finding: {finding} (confidence {finding_conf:.2f})"
+        )
+        st.write(f"{organ} combined disease probabilities "
+                 f"(average of {len(group)} images):")
+        for name, p in zip(classes, avg.tolist()):
+            st.write(f"{name}: {p:.3f}")
+            st.progress(float(p))
+        if finding_conf < CONFIDENCE_THRESHOLD:
+            st.warning("Low confidence - flag for manual review by a clinician.")
+        else:
+            st.success("Confidence above threshold.")
+        report = generate_report(organ, finding, organ_conf, finding_conf,
+                                 lesion_area_pct=lesion_area_pct)
+        if organ == "gallbladder":
+            st.warning("Caution: the gallbladder model was trained only on "
+                       "disease images and cannot confirm a normal "
+                       "gallbladder. Specialist confirmation is required.")
+        _lv = learned_verify(report["text"]) if organ != "gallbladder" else None
+        if _lv is not None:
+            st.write(f"Learned Bi-GRU verifier reads report as: "
+                     f"organ={_lv[0]}, finding={_lv[1]}")
+        ok, problems = verify_report(report, organ, finding,
+                                     organ_conf, finding_conf)
+        st.subheader("Combined structured report")
+        st.text(report["text"])
+        st.subheader("বাংলা রিপোর্ট (সম্মিলিত)")
+        st.text(render_text_bn(report))
+        if ok:
+            st.success("Report verification: PASSED - report matches "
+                       "image findings.")
+        else:
+            st.warning("Report verification: FLAGGED FOR MANUAL REVIEW - "
+                       + "; ".join(problems))
+        st.download_button(
+            "Download combined report (PDF)",
+            key=f"pdf_combined_{organ}",
+            data=make_pdf(report["text"]),
+            file_name=f"healthuninet_{organ}_{finding}_combined_report.pdf",
+            mime="application/pdf",
+        )
+
+
+def main():
+    st.set_page_config(page_title="HealthUniNet", layout="wide")
+    st.title("HealthUniNet")
+    st.caption(
+        "Unified explainable multi-organ ultrasound diagnosis - "
+        "research prototype, not a diagnostic device. Version: app v28"
+    )
+
+    uploaded_files = st.file_uploader(
+        "Upload ultrasound images or videos (one or many - breast, "
+        "thyroid, liver, kidney, gallbladder, ovary)",
+        type=["png", "jpg", "jpeg", "mp4", "avi", "mov"],
+        accept_multiple_files=True,
+    )
+    if not uploaded_files:
+        st.info("Upload one or more images/videos: the system detects "
+                "the organ, then the disease, for each file.")
+        return
+
+    override = st.selectbox(
+        "Organ (auto-detected per file - doctor can change for all)",
+        ["Auto (detect per file)"] + ORGANS,
+    )
+    override_choice = None if override.startswith("Auto") else override
+    mode = st.radio(
+        "Report mode",
+        ["Separate report per file",
+         "One combined report (same patient, same organ)"],
+    )
+    combined = mode.startswith("One combined")
+
+    organ_model, disease_models, seg_models = load_models()
+    summaries = []
+    for i, uploaded in enumerate(uploaded_files, 1):
+        st.header(f"File {i} of {len(uploaded_files)}: {uploaded.name}")
+        result = analyse_file(uploaded, organ_model, disease_models,
+                              seg_models, override_choice,
+                              show_report=not combined)
+        if result:
+            summaries.append(result)
+        st.divider()
+
+    if len(summaries) > 1:
+        st.header("Summary - all files")
+        for s in summaries:
+            st.write(
+                f"{s['file']}: {s['organ']} ({s['organ_conf']:.2f}) - "
+                f"{s['finding']} ({s['finding_conf']:.2f})"
+            )
+    if combined and summaries:
+        combined_report(summaries)
 
 
 if __name__ == "__main__":
